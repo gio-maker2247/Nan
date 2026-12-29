@@ -12,7 +12,6 @@ namespace {
     uint64_t g_lastReleaseFrame = 0;
     bool g_havePress = false;
     bool g_haveRelease = false;
-    bool g_lastWasPress = false;
     CCLabelBMFont* g_hud = nullptr;
 
     void resetRunState() {
@@ -21,7 +20,6 @@ namespace {
         g_lastReleaseFrame = 0;
         g_havePress = false;
         g_haveRelease = false;
-        g_lastWasPress = false;
         if (g_hud) {
             g_hud->removeFromParent();
             g_hud = nullptr;
@@ -30,7 +28,6 @@ namespace {
 
     void updateHUD(PlayLayer* layer) {
         if (!layer || !g_enabled) return;
-
         if (!g_hud) {
             g_hud = CCLabelBMFont::create("FPC: waiting for input", "bigFont.fnt");
             if (!g_hud) return;
@@ -39,40 +36,100 @@ namespace {
             g_hud->setPosition({12.f, CCDirector::get()->getWinSize().height - 12.f});
             layer->addChild(g_hud, 10000);
         }
-
         char text[96];
         if (g_havePress && g_haveRelease) {
-            auto delta = g_lastReleaseFrame >= g_lastPressFrame
-                ? g_lastReleaseFrame - g_lastPressFrame : 0;
+            auto delta = g_lastReleaseFrame >= g_lastPressFrame ? g_lastReleaseFrame - g_lastPressFrame : 0;
             snprintf(text, sizeof(text), "FPC INPUT  P:%llu  R:%llu  HOLD:%llu",
                 static_cast<unsigned long long>(g_lastPressFrame),
                 static_cast<unsigned long long>(g_lastReleaseFrame),
                 static_cast<unsigned long long>(delta));
-        }
-        else if (g_havePress) {
+        } else if (g_havePress) {
             snprintf(text, sizeof(text), "FPC INPUT  PRESS:%llu",
                 static_cast<unsigned long long>(g_lastPressFrame));
-        }
-        else {
+        } else {
             snprintf(text, sizeof(text), "FPC: waiting for input");
         }
         g_hud->setString(text);
     }
 }
 
+class FPCSettingsPopup : public CCLayer {
+protected:
+    bool init() {
+        if (!CCLayer::init()) return false;
+        this->setTouchEnabled(true);
+
+        auto win = CCDirector::get()->getWinSize();
+        auto panel = CCLayerColor::create({35, 38, 48, 245}, 230.f, 112.f);
+        panel->setPosition({(win.width - 230.f) / 2.f, (win.height - 112.f) / 2.f});
+        this->addChild(panel);
+
+        auto title = CCLabelBMFont::create("FRAME PERFECT COUNTER", "goldFont.fnt");
+        title->setScale(0.42f);
+        title->setPosition({115.f, 87.f});
+        panel->addChild(title);
+
+        auto state = CCLabelBMFont::create(g_enabled ? "STATUS: ON" : "STATUS: OFF", "bigFont.fnt");
+        state->setScale(0.42f);
+        state->setPosition({115.f, 59.f});
+        state->setTag(701);
+        panel->addChild(state);
+
+        auto toggleLabel = CCLabelBMFont::create(g_enabled ? "TURN OFF" : "TURN ON", "goldFont.fnt");
+        toggleLabel->setScale(0.48f);
+        auto toggleItem = CCMenuItemLabel::create(toggleLabel, this, menu_selector(FPCSettingsPopup::onToggle));
+        auto closeLabel = CCLabelBMFont::create("CLOSE", "goldFont.fnt");
+        closeLabel->setScale(0.42f);
+        auto closeItem = CCMenuItemLabel::create(closeLabel, this, menu_selector(FPCSettingsPopup::onClose));
+
+        auto menu = CCMenu::create();
+        menu->setPosition({115.f, 27.f});
+        toggleItem->setPosition({-42.f, 0.f});
+        closeItem->setPosition({65.f, 0.f});
+        menu->addChild(toggleItem);
+        menu->addChild(closeItem);
+        panel->addChild(menu);
+        return true;
+    }
+
+    void onToggle(CCObject*) {
+        g_enabled = !g_enabled;
+        if (!g_enabled) resetRunState();
+        auto panel = static_cast<CCLayerColor*>(this->getChildren()->objectAtIndex(0));
+        if (panel) {
+            auto state = static_cast<CCLabelBMFont*>(panel->getChildByTag(701));
+            if (state) state->setString(g_enabled ? "STATUS: ON" : "STATUS: OFF");
+            auto menu = static_cast<CCMenu*>(panel->getChildByTag(0));
+            if (menu) {
+                auto item = static_cast<CCMenuItemLabel*>(menu->getChildren()->objectAtIndex(0));
+                if (item) {
+                    auto label = static_cast<CCLabelBMFont*>(item->getChildren()->objectAtIndex(0));
+                    if (label) label->setString(g_enabled ? "TURN OFF" : "TURN ON");
+                }
+            }
+        }
+    }
+
+    void onClose(CCObject*) { this->removeFromParent(); }
+
+public:
+    static FPCSettingsPopup* create() {
+        auto ret = new FPCSettingsPopup();
+        if (ret && ret->init()) { ret->autorelease(); return ret; }
+        CC_SAFE_DELETE(ret);
+        return nullptr;
+    }
+};
+
 class $modify(FPCPauseLayer, PauseLayer) {
     void customSetup() {
         PauseLayer::customSetup();
-
         auto sprite = CCSprite::createWithSpriteFrameName("GJ_timeIcon_001.png");
+        if (!sprite) sprite = CCSprite::create("GJ_timeIcon_001.png");
         if (!sprite) return;
         sprite->setScale(0.72f);
-
-        auto button = CCMenuItemSpriteExtra::create(
-            sprite, this, menu_selector(FPCPauseLayer::onToggleCounter)
-        );
-        button->setID("frame-perfect-counter-toggle"_spr);
-
+        auto button = CCMenuItemSpriteExtra::create(sprite, this, menu_selector(FPCPauseLayer::onOpenCounterMenu));
+        button->setID("frame-perfect-counter-menu"_spr);
         auto menu = this->getChildByID("right-button-menu");
         if (!menu) menu = this->getChildByIDRecursive("right-button-menu");
         if (menu) {
@@ -81,14 +138,10 @@ class $modify(FPCPauseLayer, PauseLayer) {
         }
     }
 
-    void onToggleCounter(CCObject*) {
-        g_enabled = !g_enabled;
-        if (!g_enabled) resetRunState();
-        FLAlertLayer::create(
-            "Frame Perfect Counter",
-            g_enabled ? "Frame Perfect Counter: <cg>ON</c>" : "Frame Perfect Counter: <cr>OFF</c>",
-            "Close"
-        )->show();
+    void onOpenCounterMenu(CCObject*) {
+        if (auto scene = CCDirector::get()->getRunningScene()) {
+            scene->addChild(FPCSettingsPopup::create(), 100000);
+        }
     }
 };
 
@@ -103,10 +156,7 @@ class $modify(FPCPlayLayer, PlayLayer) {
         PlayLayer::update(dt);
         ++g_simFrame;
         if (!g_enabled) {
-            if (g_hud) {
-                g_hud->removeFromParent();
-                g_hud = nullptr;
-            }
+            if (g_hud) { g_hud->removeFromParent(); g_hud = nullptr; }
             return;
         }
         updateHUD(this);
@@ -116,15 +166,8 @@ class $modify(FPCPlayLayer, PlayLayer) {
 class $modify(FPCGameLayer, GJBaseGameLayer) {
     void handleButton(bool down, int button, bool isPlayer1) {
         if (g_enabled) {
-            if (down) {
-                g_lastPressFrame = g_simFrame;
-                g_havePress = true;
-            }
-            else {
-                g_lastReleaseFrame = g_simFrame;
-                g_haveRelease = true;
-            }
-            g_lastWasPress = down;
+            if (down) { g_lastPressFrame = g_simFrame; g_havePress = true; }
+            else { g_lastReleaseFrame = g_simFrame; g_haveRelease = true; }
         }
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
     }
