@@ -5,8 +5,8 @@
   },
   "id": "gio-maker2247.frame-perfect-counter",
   "name": "Frame Perfect Counter",
-  "version": "v1.0.0",
+  "version": "v1.1.0",
   "developer": "gio-maker2247",
-  "description": "A compact frame counter with a single ON/OFF switch in the pause menu.",
+  "description": "Frame Perfect Counter with live press/release frame tracking and an ON/OFF switch.",
   "platforms": ["android64"]
 }
